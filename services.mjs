@@ -72,36 +72,67 @@ function start(binary, args, env) {
     }
   });
 }
-start("auth", [], {
-  GOTRUE_API_HOST: "127.0.0.1",
-  GOTRUE_API_PORT: "9999",
-  API_EXTERNAL_URL: site + "/auth/v1",
-  GOTRUE_DB_DRIVER: "postgres",
-  GOTRUE_DB_DATABASE_URL: cfg.auth,
-  GOTRUE_DB_NAMESPACE: "auth",
-  GOTRUE_SITE_URL: site,
-  GOTRUE_JWT_SECRET: cfg.secret,
-  GOTRUE_JWT_AUD: "authenticated",
-  GOTRUE_JWT_DEFAULT_GROUP_NAME: "authenticated",
-  GOTRUE_DISABLE_SIGNUP: live ? "false" : "true",
-  GOTRUE_MAILER_AUTOCONFIRM: "true",
-  GOTRUE_EXTERNAL_EMAIL_ENABLED: "true",
-  GOTRUE_LOG_LEVEL: "error",
-  GOTRUE_DB_MAX_POOL_SIZE: "3",
-  GOTRUE_DB_MAX_IDLE_POOL_SIZE: "0",
-});
-start("postgrest", [], {
-  PGRST_DB_URI: cfg.rest + "&sslrootcert=/etc/ssl/certs/ca-certificates.crt",
-  PGRST_DB_ANON_ROLE: "anon",
-  PGRST_DB_SCHEMAS: "public",
-  PGRST_JWT_SECRET: cfg.secret,
-  PGRST_SERVER_HOST: "127.0.0.1",
-  PGRST_SERVER_PORT: "3001",
-  PGRST_DB_CHANNEL_ENABLED: "false",
-  PGRST_DB_POOL: "3",
-  PGRST_DB_POOL_MAX_IDLETIME: "10",
-  PGRST_LOG_LEVEL: "error",
-});
+// Public pages, assets and crawler traffic do not need a Postgres connection.
+// Share startup between concurrent requests, including server-side requests.
+let backendStartup;
+function ensureBackend() {
+  return (backendStartup ??= startBackend());
+}
+async function startBackend() {
+  start("auth", [], {
+    GOTRUE_API_HOST: "127.0.0.1",
+    GOTRUE_API_PORT: "9999",
+    API_EXTERNAL_URL: site + "/auth/v1",
+    GOTRUE_DB_DRIVER: "postgres",
+    GOTRUE_DB_DATABASE_URL: cfg.auth,
+    GOTRUE_DB_NAMESPACE: "auth",
+    GOTRUE_SITE_URL: site,
+    GOTRUE_JWT_SECRET: cfg.secret,
+    GOTRUE_JWT_AUD: "authenticated",
+    GOTRUE_JWT_DEFAULT_GROUP_NAME: "authenticated",
+    GOTRUE_DISABLE_SIGNUP: live ? "false" : "true",
+    GOTRUE_MAILER_AUTOCONFIRM: "true",
+    GOTRUE_EXTERNAL_EMAIL_ENABLED: "true",
+    GOTRUE_LOG_LEVEL: "error",
+    GOTRUE_DB_MAX_POOL_SIZE: "3",
+    GOTRUE_DB_MAX_IDLE_POOL_SIZE: "0",
+  });
+  start("postgrest", [], {
+    PGRST_DB_URI: cfg.rest + "&sslrootcert=/etc/ssl/certs/ca-certificates.crt",
+    PGRST_DB_ANON_ROLE: "anon",
+    PGRST_DB_SCHEMAS: "public",
+    PGRST_JWT_SECRET: cfg.secret,
+    PGRST_SERVER_HOST: "127.0.0.1",
+    PGRST_SERVER_PORT: "3001",
+    PGRST_DB_CHANNEL_ENABLED: "false",
+    PGRST_DB_POOL: "3",
+    PGRST_DB_POOL_MAX_IDLETIME: "10",
+    PGRST_LOG_LEVEL: "error",
+  });
+  const ready = await Promise.all([9999, 3001].map(waitForService));
+  if (!ready.every(Boolean)) {
+    stop(1);
+    return false;
+  }
+  return true;
+}
+async function waitForService(port) {
+  for (let i = 0; i < 100; i++) {
+    const r = await fetch(
+      "http://127.0.0.1:" +
+        port +
+        (port === 9999 ? "/health" : port === 3000 ? "/login" : "/"),
+      { redirect: "manual", signal: AbortSignal.timeout(1500) },
+    ).catch(() => null);
+    if (r) {
+      await r.body?.cancel();
+      if (r.status < 400) return true;
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  console.error("Startup failed on port", port);
+  return false;
+}
 start("node", ["server.js"], {
   NODE_ENV: "production",
   INTERNAL_API_KEY: cfg.internal,
@@ -113,7 +144,13 @@ start("node", ["server.js"], {
   PORT: "3000",
   NEXT_TELEMETRY_DISABLED: "1",
 });
-function relay(req, res, port, path, headers) {
+async function relay(req, res, port, path, headers) {
+  if (port !== 3000 && !(await ensureBackend())) {
+    res.writeHead(503);
+    res.end();
+    return;
+  }
+  if (res.destroyed) return;
   const upstream = http.request(
     { host: "127.0.0.1", port, path, method: req.method, headers },
     (r) => {
@@ -179,26 +216,7 @@ function backend(req, res, internal) {
 http
   .createServer((req, res) => backend(req, res, true))
   .listen(8800, "127.0.0.1");
-const ready = await Promise.all(
-  [9999, 3001, 3000].map(async (port) => {
-    for (let i = 0; i < 100; i++) {
-      const r = await fetch(
-        "http://127.0.0.1:" +
-          port +
-          (port === 9999 ? "/health" : port === 3000 ? "/login" : "/"),
-        { redirect: "manual", signal: AbortSignal.timeout(1500) },
-      ).catch(() => null);
-      if (r) {
-        await r.body?.cancel();
-        if (r.status < 400) return true;
-      }
-      await new Promise((r) => setTimeout(r, 150));
-    }
-    console.error("Startup failed on port", port);
-    return false;
-  }),
-);
-if (!ready.every(Boolean)) stop(1);
+if (!(await waitForService(3000))) stop(1);
 else
   http
     .createServer((req, res) => {
