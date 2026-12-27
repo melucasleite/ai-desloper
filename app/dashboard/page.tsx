@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -14,20 +15,23 @@ export default function DashboardPage() {
       <h1 className="text-3xl font-semibold tracking-tight text-ink">
         Saved reports
       </h1>
-      {hasSupabase() ? (
-        <Suspense fallback={<ListSkeleton />}>
-          <ReportList />
-        </Suspense>
-      ) : (
-        <div className="mt-8 max-w-md">
-          <SupabaseSetup />
-        </div>
-      )}
+      <Suspense fallback={<ListSkeleton />}>
+        <ReportList />
+      </Suspense>
     </main>
   );
 }
 
 async function ReportList() {
+  // The server receives its database credentials only at runtime.
+  await connection();
+  if (!hasSupabase()) {
+    return (
+      <div className="mt-8 max-w-md">
+        <SupabaseSetup />
+      </div>
+    );
+  }
   const user = await getUser();
   if (!user) redirect("/login?next=/dashboard");
 
