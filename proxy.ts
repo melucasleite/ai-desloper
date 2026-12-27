@@ -21,6 +21,7 @@ export async function proxy(request: NextRequest) {
     supabaseUrl()!,
     supabasePublishableKey()!,
     {
+      cookieOptions: { name: "desloper-auth" },
       cookies: {
         getAll() {
           return request.cookies.getAll();

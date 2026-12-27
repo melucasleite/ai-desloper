@@ -1,0 +1,10 @@
+.git
+.vercel
+node_modules
+.next
+tests
+.env*
+supabase/migrations
+supabase/tests
+seed
+*.log

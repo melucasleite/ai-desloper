@@ -1,6 +1,11 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": {
-    "app/api/analyze/route.ts": { "memory": 3009 }
-  }
+  "services": {
+    "app": {
+      "root": ".",
+      "runtime": "container",
+      "entrypoint": "Dockerfile.vercel",
+      "publishContainerImages": false
+    }
+  },
+  "rewrites": [{ "source": "/(.*)", "destination": { "service": "app" } }]
 }

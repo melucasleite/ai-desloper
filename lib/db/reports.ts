@@ -27,7 +27,7 @@ if (typeof window !== "undefined") {
   throw new Error("lib/db/reports is server-only.");
 }
 
-const BUCKET = "captures";
+import { storeCapture, readCapture, signedImage } from "./files";
 const SIGNED_URL_TTL = 60 * 60 * 24 * 7; // 7 days
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -147,28 +147,21 @@ export async function saveReport(input: {
   };
 
   const uploads = await Promise.all([
-    supabase.storage
-      .from(BUCKET)
-      .upload(
-        paths.desktop,
-        Buffer.from(capture.desktop.screenshot, "base64"),
-        {
-          contentType: screenshotMime(capture.desktop),
-          upsert: true,
-        },
-      ),
-    supabase.storage
-      .from(BUCKET)
-      .upload(paths.mobile, Buffer.from(capture.mobile.screenshot, "base64"), {
-        contentType: screenshotMime(capture.mobile),
-        upsert: true,
-      }),
-    supabase.storage
-      .from(BUCKET)
-      .upload(paths.snapshot, Buffer.from(capture.snapshotHtml, "utf8"), {
-        contentType: "text/html",
-        upsert: true,
-      }),
+    storeCapture(
+      paths.desktop,
+      Buffer.from(capture.desktop.screenshot, "base64"),
+      screenshotMime(capture.desktop),
+    ),
+    storeCapture(
+      paths.mobile,
+      Buffer.from(capture.mobile.screenshot, "base64"),
+      screenshotMime(capture.mobile),
+    ),
+    storeCapture(
+      paths.snapshot,
+      Buffer.from(capture.snapshotHtml, "utf8"),
+      "text/html",
+    ),
   ]);
   const uploadError = uploads.find((u) => u.error)?.error;
   if (uploadError) {
@@ -207,17 +200,9 @@ async function signScreenshots(
   desktopPath: string | null,
   mobilePath: string | null,
 ): Promise<Report["screenshots"]> {
-  const wanted = [desktopPath, mobilePath].filter((p): p is string => !!p);
-  if (wanted.length === 0) return { desktop: "", mobile: "" };
-  const { data } = await createAdminClient()
-    .storage.from(BUCKET)
-    .createSignedUrls(wanted, SIGNED_URL_TTL);
-  const byPath = new Map(
-    (data ?? []).map((d) => [d.path ?? "", d.signedUrl ?? ""]),
-  );
   return {
-    desktop: desktopPath ? (byPath.get(desktopPath) ?? "") : "",
-    mobile: mobilePath ? (byPath.get(mobilePath) ?? "") : "",
+    desktop: desktopPath ? signedImage(desktopPath, SIGNED_URL_TTL) : "",
+    mobile: mobilePath ? signedImage(mobilePath, SIGNED_URL_TTL) : "",
   };
 }
 
@@ -270,13 +255,9 @@ export async function getSnapshot(id: string): Promise<string | null> {
     .maybeSingle();
   if (!row?.snapshot_path) return null;
 
-  const { data, error } = await supabase.storage
-    .from(BUCKET)
-    .download(row.snapshot_path);
-  if (error || !data) return null;
-  return data.text();
+  const file = await readCapture(row.snapshot_path);
+  return file?.bytes.toString("utf8") ?? null;
 }
-
 // ---------------------------------------------------------------------------
 // Interview
 // ---------------------------------------------------------------------------

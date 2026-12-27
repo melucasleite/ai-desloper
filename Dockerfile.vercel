@@ -1,0 +1,21 @@
+FROM public.ecr.aws/supabase/gotrue:v2.200.0@sha256:d802683e59043f37d2e08be01cdbdc496f0003d971b0baff6963060180cc601e AS gotrue
+FROM public.ecr.aws/supabase/postgrest:v16.8@sha256:ffef8afee67c1496cf617f21720073295ea5cf8809e8b9b9c1adbb58853f68fe AS rest
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS node
+FROM node AS build
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+COPY . .
+RUN mkdir -p public && yarn install --frozen-lockfile --non-interactive --network-timeout 120000 && OPENAI_API_KEY=build-only yarn build && yarn cache clean && rm -rf node_modules .next/cache
+FROM node AS runner
+RUN apk add --no-cache chromium nss freetype harfbuzz ttf-freefont
+WORKDIR /app
+COPY --from=gotrue /usr/local/bin/auth /usr/local/bin/auth
+COPY --from=gotrue /usr/local/etc/auth /usr/local/etc/auth
+COPY --from=rest /bin/postgrest /usr/local/bin/postgrest
+COPY --from=build --chown=node:node /app/.next/standalone ./
+COPY --from=build --chown=node:node /app/.next/static ./.next/static
+COPY --from=build --chown=node:node /app/public ./public
+COPY --chown=node:node services.mjs ./services.mjs
+USER node
+EXPOSE 8080
+CMD ["node", "services.mjs"]

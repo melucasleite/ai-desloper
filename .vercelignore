@@ -1,0 +1,6 @@
+/tests/
+/supabase/migrations/
+/supabase/tests/
+/seed/
+.env*
+*.log

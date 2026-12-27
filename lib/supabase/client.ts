@@ -9,5 +9,7 @@ export function createClient() {
   const url = supabaseUrl();
   const key = supabasePublishableKey();
   if (!url || !key) throw new Error("Supabase is not configured.");
-  return createBrowserClient<Database>(url, key);
+  return createBrowserClient<Database>(url, key, {
+    cookieOptions: { name: "desloper-auth" },
+  });
 }

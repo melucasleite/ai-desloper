@@ -43,6 +43,15 @@ function isServerless() {
 }
 
 async function launch(): Promise<Browser> {
+  if (process.env.INTERNAL_API_KEY) {
+    const { chromium } = await import("playwright-core");
+    return chromium.launch({
+      executablePath: "/usr/bin/chromium-browser",
+      headless: true,
+      args: [...SERVERLESS_ARGS, ...SHARED_ARGS],
+      env: { PATH: "/usr/bin:/bin", HOME: "/tmp" },
+    });
+  }
   if (isServerless()) {
     const [{ chromium }, { default: Chromium }] = await Promise.all([
       import("playwright-core"),

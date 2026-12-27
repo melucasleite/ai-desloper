@@ -27,6 +27,7 @@ export async function createClient() {
   const cookieStore = await cookies();
 
   return createServerClient<Database>(url, key, {
+    cookieOptions: { name: "desloper-auth" },
     cookies: {
       getAll() {
         return cookieStore.getAll();
